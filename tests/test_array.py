@@ -49,6 +49,57 @@ class TestJosephus(unittest.TestCase):
         self.assertEqual(next(josephus_generator), "1")
         self.assertRaises(StopIteration, next, josephus_generator)
 
+    def test_josephus_invariants_and_properties(self):
+        """Property-based invariant and repeatability tests for josephus (R24-T054)."""
+        import random
+        from collections import Counter
+
+        # Anchor from issue:
+        anchor_input = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        anchor_copy = list(anchor_input)
+        out_anchor = list(josephus(anchor_copy, 3))
+        self.assertEqual([3, 6, 9, 4, 8, 5, 2, 7, 1], out_anchor)
+        self.assertEqual(0, len(anchor_copy))  # contract: items.pop empties input
+
+        # Neighboring supported input: skip = 2 on [1, 2, 3, 4, 5]
+        # Step-by-step:
+        # circle: [1, 2, 3, 4, 5], skip 2:
+        # 1st: eliminate index 1 -> 2
+        # circle: [1, 3, 4, 5], skip 2 from index 1 -> index (1+1)%4 = 2 -> 4
+        # circle: [1, 3, 5], skip 2 from index 2 -> index (2+1)%3 = 0 -> 1
+        # circle: [3, 5], skip 2 from index 0 -> index (0+1)%2 = 1 -> 5
+        # circle: [3] -> eliminate 3
+        # Expected: [2, 4, 1, 5, 3]
+        neighbor_input = [1, 2, 3, 4, 5]
+        out_neighbor = list(josephus(list(neighbor_input), 2))
+        self.assertEqual([2, 4, 1, 5, 3], out_neighbor)
+
+        # Invariant 1: Multiplicity preservation (permutation of original items)
+        self.assertEqual(Counter(neighbor_input), Counter(out_neighbor))
+
+        # Invariant 2: Repeatability on fresh equivalent input
+        out_neighbor_repeat = list(josephus(list(neighbor_input), 2))
+        self.assertEqual(out_neighbor, out_neighbor_repeat)
+
+        # Invariant 3: Over 100 bounded valid cases with fixed seed
+        rng = random.Random(42)
+        for _ in range(100):
+            size = rng.randint(1, 25)
+            k = rng.randint(1, 10)
+            items = [rng.randint(-50, 50) for _ in range(size)]
+            original_items = list(items)
+
+            run1 = list(josephus(list(items), k))
+            run2 = list(josephus(list(items), k))
+
+            # Determinism / idempotence on fresh state
+            self.assertEqual(run1, run2)
+            # Length invariant
+            self.assertEqual(len(run1), size)
+            # Multiplicity preservation
+            self.assertEqual(Counter(original_items), Counter(run1))
+
+
 
 class TestDeleteNth(unittest.TestCase):
     def test_delete_nth_naive(self):
@@ -73,6 +124,60 @@ class TestDeleteNth(unittest.TestCase):
         self.assertListEqual(
             delete_nth([20, 37, 20, 21, 37, 21, 21], n=1), [20, 37, 21]
         )
+
+    def test_delete_nth_naive_oracle_cross_check(self):
+        """Cross-check delete_nth_naive against independent reference oracle (R24-T053)."""
+        def oracle(arr: list[int], max_n: int) -> list[int]:
+            seen: dict[int, int] = {}
+            out: list[int] = []
+            for x in arr:
+                c = seen.get(x, 0)
+                if c < max_n:
+                    out.append(x)
+                    seen[x] = c + 1
+            return out
+
+        # Anchor from issue:
+        anchor_arr = [1, 2, 3, 1, 2, 1, 2, 3]
+        self.assertEqual([1, 2, 3, 1, 2, 3], delete_nth_naive(anchor_arr, 2))
+        self.assertEqual(oracle(anchor_arr, 2), delete_nth_naive(anchor_arr, 2))
+        # Ensure caller's input list is not mutated
+        self.assertEqual([1, 2, 3, 1, 2, 1, 2, 3], anchor_arr)
+
+        # Neighboring supported input:
+        neighbor_arr = [1, 2, 3, 1, 2, 1, 2, 3]
+        self.assertEqual([1, 2, 3], delete_nth_naive(neighbor_arr, 1))
+        self.assertEqual(oracle(neighbor_arr, 1), delete_nth_naive(neighbor_arr, 1))
+
+        # Enumerate small valid test cases:
+        test_inputs = [
+            ([], 0),
+            ([], 3),
+            ([1], 0),
+            ([1], 1),
+            ([1, 1, 1], 1),
+            ([1, 1, 1], 2),
+            ([1, 1, 1], 3),
+            ([1, 2, 3], 1),
+            ([3, 2, 1], 1),
+            ([1, 2, 1, 2], 1),
+            ([1, 2, 1, 2], 2),
+            ([5, 5, 5, 5, 5], 2),
+            ([1, -1, 1, -1], 1),
+            ([0, 0, 0], 1),
+            ([4, 2, 2, 4, 3, 3, 3], 2),
+            ([10, 20, 30, 40], 5),
+            ([7, 8, 9, 7, 8, 9, 7], 2),
+            ([1, 2, 3, 4, 5, 1], 1),
+            ([2, 2, 2, 3, 3, 4], 0),
+            ([100, 200, 100, 300], 1),
+            ([1, 2, 3, 1, 2, 1, 2, 3], 3),
+        ]
+        for arr, n_val in test_inputs:
+            expected = oracle(arr, n_val)
+            actual = delete_nth_naive(list(arr), n_val)
+            self.assertEqual(expected, actual)
+
         self.assertListEqual(
             delete_nth([1, 1, 3, 3, 7, 2, 2, 2, 2], n=3), [1, 1, 3, 3, 7, 2, 2, 2]
         )
